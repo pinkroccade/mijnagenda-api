@@ -1,27 +1,57 @@
 openapi: 3.0.3
 info:
   title: Afspraken
-  version: 0.1.0-concept
+  version: 0.2.0-concept
   description: |
-    **Conceptversie — datamodel onder actieve ontwikkeling**
+    **Conceptversie. Het datamodel is onder actieve ontwikkeling.**
 
     Deze API stelt een MijnOmgeving in staat om afspraken van een inwoner op te vragen bij
-    een Afsprakenbeheercomponent, op basis van contactgegevens van een partij.
+    een afsprakensysteem en de inwoner door te sturen naar het afsprakensysteem om een afspraak
+    te wijzigen of te annuleren.
+
+    Het contract is **leverancierneutraal**. Achter de API kan een adapter zitten die één of
+    meerdere aanroepen naar een eigen afsprakensysteem vertaalt (bijvoorbeeld JCC Afspraken,
+    SmartCJM of Time:Blocker). De consumer merkt daar niets van. Zie
+    [ADR 0002](docs/adr/0002-leverancierneutraal-contract.md).
 
     ## Patroon
 
-    De MijnOmgeving haalt eerst e-mailadressen op uit de Klantregistratiecomponent
-    (buiten scope van deze API) en raadpleegt vervolgens deze Afspraken API in een twee-staps flow:
+    De MijnOmgeving heeft de gevalideerde contactgegevens van de inwoner (e-mailadres,
+    telefoonnummer) uit een contactvoorkeuren-component (buiten scope van deze API) en
+    gebruikt daarmee deze API:
 
-    1. **Zoeken** via `POST /afspraken/opvragen` — retourneert een lijst met samengevatte afspraken
-       inclusief een `afspraakIdentificatie`.
-    2. **Detail opvragen** via `GET /afspraken/{afspraak-identificatie}` — retourneert de volledige
-       details van één specifieke afspraak.
+    1. **Lijst** via `POST /afspraken/opvragen`. Elke afspraak bevat genoeg gegevens voor een
+       volledige kaart in een overzicht, zonder extra detailaanroep.
+    2. **Detail** via `POST /afspraken/{afspraak-identificatie}/opvragen`. Bevat ook de
+       deeplinks voor wijzigen en annuleren.
+    3. **Wijzigen of annuleren** gebeurt in het afsprakensysteem zelf. De MijnOmgeving
+       stuurt de inwoner met een redirect naar `wijzigUrl` of `annuleerUrl`.
 
     ## Scope pilot
 
-    De pilot is primair gericht op inwoners. Ondernemers- en KCC-scenario's vallen buiten de
-    pilotscope. Aanmaken, wijzigen en annuleren van afspraken valt buiten de scope van deze API.
+    De pilot is gericht op inwoners. Ondernemers- en KCC-scenario's vallen buiten de pilot.
+    Aanmaken, wijzigen en annuleren van afspraken zelf valt buiten deze API.
+
+    ## Conventies
+
+    - **Tijdstippen** zijn ISO 8601 `date-time` met offset (bijvoorbeeld `2026-03-15T09:00:00+01:00`).
+    - **Telefoonnummers** zijn [E.164](https://www.itu.int/rec/T-REC-E.164) (`+31612345678`).
+      De MijnOmgeving normaliseert vóór de aanroep; andere notaties geven `400`.
+    - **Opaque waarden**: `afspraakIdentificatie`, `paginering.volgende`, `wijzigUrl` en
+      `annuleerUrl` mogen door de consumer niet worden geparst of afgeleid.
+    - **Paginering** is cursor-gebaseerd. Sortering is vast: geplandAanvangsmoment oplopend.
+    - **Autorisatie van een detail**: de afspraak moet bij één van de meegestuurde
+      identificaties horen. Anders `404` (niet `403`), zodat niet lekt dat een id bestaat.
+
+    ## Beveiliging van deeplinks
+
+    `wijzigUrl` en `annuleerUrl` kunnen een geheim bevatten. De consumer MOET:
+
+    - ze niet loggen of opslaan,
+    - ze niet cachen,
+    - ze alleen gebruiken voor een directe redirect van de ingelogde inwoner.
+
+    De adapter geeft ze bij elke detailaanroep opnieuw uit.
 
     ## Standaarden
 
@@ -29,30 +59,20 @@ info:
     - NLGov REST API Design Rules 2.1.0
     - NL GOV Assurance profile for OAuth 2.0 v1.1.0
     - OpenAPI Specification 3.2.0
+    - E.164 voor telefoonnummers
     - Digikoppeling REST-API 3.0.1 (indien van toepassing op de specifieke inzet)
 
     ## Implementatie en omgevingen
 
-    Deze specificatie beschrijft het canonieke functionele contract tussen een
-    consumerende applicatie en een Afsprakenbeheercomponent. De concrete invulling van
-    infrastructuur en vertrouwensrelaties is deployment-specifiek.
-
-    Dat betekent dat per omgeving of implementatieprofiel onder meer kan verschillen:
-
-    - de API-base-URL
-    - de authorization server en het token endpoint
-    - clientregistratie en trustconfiguratie
-    - aanvullende transportmaatregelen zoals mTLS
-
-    Deze omgevingsspecifieke afspraken horen in een apart aansluit- of implementatieprofiel
-    naast deze OpenAPI-specificatie.
+    Deze specificatie beschrijft het canonieke functionele contract. De concrete invulling
+    van infrastructuur en vertrouwensrelaties is deployment-specifiek (API-base-URL,
+    authorization server, clientregistratie, mTLS) en hoort in een apart aansluitprofiel.
 
     ## Privacy
 
-    Identificaties worden in de request body meegegeven, niet als querystring-parameters,
-    om te voorkomen dat privacygevoelige gegevens in server logs, proxy-logs of
-    browsergeschiedenis terechtkomen. Logging van de request body moet minimaal zijn en
-    zorgvuldig worden ingericht.
+    Identificaties staan in de request body, niet in de URL, zodat ze niet in server- of
+    proxy-logs of browsergeschiedenis terechtkomen. Logging van de request body moet minimaal
+    zijn en zorgvuldig worden ingericht.
   contact:
     name: VNG Realisatie
     url: https://github.com/camieleggermont/vng-mijnafspraken
@@ -62,13 +82,15 @@ info:
   x-notes:
     - Geen gebruikerscontext in het systeemtoken; dit is system-to-system authenticatie.
     - Strikte validatie van de request body is vereist aan serverzijde.
-    - Een vertrouwensrelatie tussen de consumer en de Afsprakenbeheercomponent is vereist.
+    - Een vertrouwensrelatie tussen de consumer en het afsprakensysteem is vereist.
     - mTLS wordt aanbevolen maar is vanuit de bronspecificatie niet verplicht gesteld.
     - Deze specificatie is canoniek voor het functionele contract; omgevingsspecifieke security- en trustafspraken horen in een apart profiel.
+    - "`x-leveranciersmapping` op velden is informatief voor adapterbouwers en geen onderdeel van het contract."
 servers:
   - url: https://api.example.nl/afspraken/v1
     description: |
-      Voorbeeldserver voor documentatiedoeleinden. De daadwerkelijke base URL van de Afsprakenbeheercomponent is afhankelijk van leverancier en doelomgeving en wordt vastgelegd in een aansluit- of implementatieprofiel.
+      Voorbeeldserver voor documentatiedoeleinden. De daadwerkelijke base URL is afhankelijk van
+      leverancier en doelomgeving en wordt vastgelegd in een aansluitprofiel.
 tags:
   - name: afspraken
     description: Operaties voor het opvragen van agenda-afspraken op basis van identificaties van een partij.
@@ -83,37 +105,37 @@ paths:
         - afspraken
       summary: Zoek agenda-afspraken op basis van identificaties van een partij
       description: |
-        Zoekt agenda-afspraken op bij de Afsprakenbeheercomponent op basis van één of meer
-        identificaties van een partij.
+        Zoekt agenda-afspraken op basis van één of meer identificaties (e-mailadres of
+        telefoonnummer) van een partij. Een afspraak wordt teruggegeven als die bij **minimaal één**
+        van de identificaties hoort. Dubbele afspraken komen één keer voor.
 
-        De API verifieert deze identificaties niet zelf. In de praktijk kan de consumer
-        dus ook niet-geverifieerde identificaties meesturen. Voor de pilot is het beoogde
-        gebruik beperkt tot het e-mailadres van de partij.
+        De API verifieert de identificaties niet zelf. Het is een implementatievereiste dat de
+        consumer alleen gevalideerde gegevens meestuurt ([ADR 0001](docs/adr/0001-client-credentials-security.md)).
 
-        **Gebruik van POST**
+        **Lijstkaart.** Elk resultaat bevat alles voor een kaart in een overzicht
+        (onderwerp, tijden, status, vorm, locatienaam, activiteitnamen). Er is geen detailaanroep
+        nodig om een lijst te tonen. Deeplinks staan alleen in het detail.
 
-        POST wordt bewust gebruikt zodat identificaties (die privacygevoelig zijn) niet
-        zichtbaar zijn in de URL, querystring of server-accesslogs. De request body mag
-        niet onversleuteld worden gelogd.
+        **Lege resultaten.** `200 OK` met een lege `afspraken`-array. `404` wordt niet gebruikt.
 
-        **Lege resultaten**
+        **Periodefilter.** Alleen afspraken waarvan `geplandAanvangsmoment` binnen `van` en `tot`
+        valt. Beide grenzen zijn inclusief. Zonder `van` en `tot` geldt geen tijdsgrens.
 
-        Wanneer er geen afspraken worden gevonden retourneert de service `200 OK` met een
-        lege `afspraken`-array. `404` wordt niet gebruikt voor een lege zoekset.
+        **Statusfilter.** Zonder `statussen` worden geannuleerde afspraken niet teruggegeven
+        (wel `gepland`, `afgerond` en `onbekend`). Met `statussen` worden precies die statussen
+        teruggegeven. Een afsprakensysteem hoeft niet alle statussen te kunnen leveren (zie
+        `AfspraakStatus`). Een status die het systeem niet kan leveren geeft geen fout; dat deel
+        van het resultaat is dan leeg.
 
-        **Periodefilter**
+        **Paginering en sortering.** Resultaten zijn gesorteerd op `geplandAanvangsmoment`
+        oplopend, daarna op `afspraakIdentificatie`. Gebruik `paginering.volgende` als `cursor`
+        voor de volgende pagina. De adapter mag intern alle data ophalen en zelf pagineren.
 
-        Wanneer `van` en/of `tot` zijn opgegeven, worden alleen afspraken geretourneerd
-        waarvan het geplande aanvangsmoment binnen de opgegeven periode valt. `tot`
-        wordt daarbij geïnterpreteerd als "tot en met". De exacte semantiek
-        (inclusief/exclusief grenzen, overlappende afspraken) is nog niet definitief
-        vastgesteld — zie open punten.
-
-        **Identificatietypen**
-
-        Momenteel is `email` het enige vastgestelde identificatietype voor de pilot. Het
-        model is uitbreidbaar ontworpen zodat toekomstige typen toegevoegd kunnen worden
-        zonder breaking changes. Onbekende typen worden afgewezen met `400`.
+        **Identificatietypen.** `email` en `telefoonnummer`. Onbekende typen geven `400`.
+        Een afsprakensysteem hoeft niet beide typen te ondersteunen. De adapter slaat een niet
+        ondersteund type over zolang minstens één meegestuurd type wel wordt ondersteund. Blijft
+        er niets over, dan volgt `400` met code `IDENTIFICATIETYPE_NIET_ONDERSTEUND`, zodat een
+        inwoner niet stilzwijgend een lege lijst krijgt.
       requestBody:
         required: true
         content:
@@ -121,542 +143,700 @@ paths:
             schema:
               $ref: "#/components/schemas/AfsprakenZoekverzoek"
             examples:
-              emailAdressen:
-                summary: Twee e-mailadressen met periodefilter
+              emailMetPeriode:
+                summary: E-mailadres met periodefilter
                 value:
                   identificaties:
                     - type: email
                       waarde: gebruiker@example.nl
-                    - type: email
-                      waarde: werk@bedrijf.nl
                   van: "2026-01-01T00:00:00+01:00"
                   tot: "2026-12-31T23:59:59+01:00"
-              minimaal:
-                summary: Minimaal verzoek — één e-mailadres, geen periodefilter
+              emailEnTelefoon:
+                summary: E-mailadres en telefoonnummer, ook geannuleerde afspraken
                 value:
                   identificaties:
                     - type: email
                       waarde: gebruiker@example.nl
+                    - type: telefoonnummer
+                      waarde: "+31612345678"
+                  statussen:
+                    - gepland
+                    - geannuleerd
+                  limiet: 25
+              volgendePagina:
+                summary: Volgende pagina
+                value:
+                  identificaties:
+                    - type: email
+                      waarde: gebruiker@example.nl
+                  limiet: 25
+                  cursor: eyJvIjoyNX0
       responses:
         "200":
           description: |
-            Zoekopdracht succesvol uitgevoerd. De `afspraken`-array kan leeg zijn
-            wanneer er geen overeenkomende afspraken zijn gevonden.
+            Zoekopdracht uitgevoerd. De `afspraken`-array kan leeg zijn.
+          headers:
+            API-Version:
+              $ref: "#/components/headers/ApiVersion"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AfsprakenZoekresultaatEnvelope"
               examples:
                 metResultaten:
-                  summary: Twee gevonden afspraken
+                  summary: Drie afspraken, elke vorm één keer
                   value:
                     afspraken:
                       - afspraakIdentificatie: afspr-2026-001-xyz
-                        onderwerp: Gesprek re-integratie
+                        onderwerp: Paspoort en rijbewijs
                         geplandAanvangsmoment: "2026-03-15T09:00:00+01:00"
-                        geplandEindmoment: "2026-03-15T10:00:00+01:00"
+                        geplandEindmoment: "2026-03-15T09:30:00+01:00"
+                        status: gepland
+                        vorm: fysiek
+                        locatieNaam: Stadskantoor Rotterdam, ingang Coolsingel
+                        activiteitNamen:
+                          - Paspoort verlengen
+                          - Rijbewijs aanvragen
                       - afspraakIdentificatie: afspr-2026-002-abc
-                        onderwerp: Videogesprek schuldhulpverlening
+                        onderwerp: Gesprek schuldhulpverlening
                         geplandAanvangsmoment: "2026-07-15T14:30:00+02:00"
                         geplandEindmoment: "2026-07-15T15:00:00+02:00"
+                        status: gepland
+                        vorm: telefonisch
+                        activiteitNamen:
+                          - Schuldhulpverlening intake
+                      - afspraakIdentificatie: afspr-2026-003-def
+                        onderwerp: Videogesprek omgevingsvergunning
+                        geplandAanvangsmoment: "2026-09-02T10:00:00+02:00"
+                        geplandEindmoment: "2026-09-02T10:30:00+02:00"
+                        status: gepland
+                        vorm: online
+                        activiteitNamen:
+                          - Omgevingsvergunning toelichting
+                    paginering:
+                      limiet: 25
+                      volgende: null
                 leegResultaat:
                   summary: Geen afspraken gevonden
                   value:
                     afspraken: []
+                    paginering:
+                      limiet: 25
+                      volgende: null
+                meerPaginas:
+                  summary: Er zijn nog meer resultaten
+                  value:
+                    afspraken:
+                      - afspraakIdentificatie: afspr-2026-001-xyz
+                        onderwerp: Paspoort en rijbewijs
+                        geplandAanvangsmoment: "2026-03-15T09:00:00+01:00"
+                        geplandEindmoment: "2026-03-15T09:30:00+01:00"
+                        status: gepland
+                        vorm: fysiek
+                        locatieNaam: Stadskantoor Rotterdam, ingang Coolsingel
+                        activiteitNamen:
+                          - Paspoort verlengen
+                    paginering:
+                      limiet: 1
+                      volgende: eyJvIjoxfQ
         "400":
-          description: |
-            Ongeldige request body (bijv. ontbrekende verplichte velden, ongeldig formaat, onbekend identificatietype, of `van` > `tot`).
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
-              example:
-                status: 400
-                code: ONGELDIGE_AANVRAAG
-                title: Ongeldige aanvraag
-                detail: Het veld 'identificaties' is verplicht en moet minimaal één identificatie bevatten met zowel type als waarde.
-                instance: /afspraken/opvragen
+          $ref: "#/components/responses/OngeldigeAanvraag"
         "401":
-          description: Geen of ongeldig authenticatietoken.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
-              example:
-                status: 401
-                code: NIET_GEAUTHENTICEERD
-                title: Niet geauthenticeerd
-                detail: Er is geen geldig OAuth2-token aanwezig of het token is verlopen.
-                instance: /afspraken/opvragen
+          $ref: "#/components/responses/NietGeauthenticeerd"
         "403":
-          description: Geldige authenticatie maar onvoldoende autorisatie voor deze operatie.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
-              example:
-                status: 403
-                code: NIET_GEAUTORISEERD
-                title: Niet geautoriseerd
-                detail: De client heeft geen toegang tot deze resource of mist de vereiste scope.
-                instance: /afspraken/opvragen
+          $ref: "#/components/responses/NietGeautoriseerd"
         "429":
-          description: Te veel verzoeken — rate limit overschreden.
-          headers:
-            Retry-After:
-              description: Aantal seconden tot het volgende verzoek is toegestaan.
-              schema:
-                type: integer
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
-              example:
-                status: 429
-                code: TE_VEEL_VERZOEKEN
-                title: Te veel verzoeken
-                detail: Rate limit overschreden. Probeer het opnieuw na de aangegeven wachttijd.
-                instance: /afspraken/opvragen
+          $ref: "#/components/responses/TeVeelVerzoeken"
         "500":
-          description: Interne serverfout.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
-              example:
-                status: 500
-                code: INTERNE_FOUT
-                title: Interne serverfout
-                detail: Er is een onverwachte fout opgetreden. Neem contact op met de beheerder.
-                instance: /afspraken/opvragen
+          $ref: "#/components/responses/InterneFout"
+        "502":
+          $ref: "#/components/responses/SlechteGateway"
         "503":
-          description: Service tijdelijk niet beschikbaar, bijv. door een niet-bereikbaar downstream systeem.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
-              example:
-                status: 503
-                code: SERVICE_NIET_BESCHIKBAAR
-                title: Service niet beschikbaar
-                detail: Het afsprakensysteem is momenteel niet bereikbaar. Probeer het later opnieuw.
-                instance: /afspraken/opvragen
-  /afspraken/{afspraak-identificatie}:
-    get:
+          $ref: "#/components/responses/ServiceNietBeschikbaar"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+  /afspraken/{afspraak-identificatie}/opvragen:
+    post:
       operationId: haalAfspraakOp
       tags:
         - afspraken
       summary: Haal details op van één afspraak
       description: |
-        Haalt de gedetailleerde informatie op van één specifieke afspraak aan de hand van de
-        `afspraakIdentificatie` die verkregen is via `POST /afspraken/opvragen`.
+        Haalt de details op van één afspraak, inclusief de deeplinks voor wijzigen en annuleren.
 
-        **Autorisatie**
+        **POST.** De identificaties van de partij staan in de body, om dezelfde privacyreden als
+        bij het zoeken. De call is idempotent en veilig (geen bijwerkingen).
 
-        Het is aan de Afsprakenbeheercomponent om te valideren of de opvragende partij
-        gerechtigd is de details van deze specifieke afspraak in te zien. Of en hoe de
-        identiteitscontext van de eindgebruiker hierbij wordt meegegeven is nog niet
-        definitief vastgesteld — zie open punten.
+        **Autorisatie.** De afspraak moet bij minimaal één van de meegestuurde identificaties
+        horen. De adapter controleert dat. Hoort de afspraak er niet bij, dan volgt `404
+        AFSPRAAK_NIET_GEVONDEN`, ook als de afspraak wel bestaat. `403` is alleen voor
+        scope- en clientfouten.
 
-        **Opaque afspraak-identificatie**
+        **Deeplinks.** `wijzigUrl` en `annuleerUrl` zijn optioneel en opaque. Ontbreken ze,
+        dan toont de MijnOmgeving geen knop. Beveiligingsregels staan in de beschrijving van
+        de API.
 
-        De `afspraakIdentificatie` is opaque: consumers mogen er geen structuur uit afleiden
-        of er op parsen. De waarde is door het afsprakensysteem toegekend en kan een UUID,
-        interne ID of ander uniek kenmerk zijn.
+        **Opaque afspraak-identificatie.** Consumers mogen er geen structuur uit afleiden.
       parameters:
         - name: afspraak-identificatie
           in: path
           required: true
           description: |
             De unieke identificatie van de agenda-afspraak, zoals ontvangen in het zoekresultaat.
-            De waarde is opaque en mag door de consumer niet worden geparst of geïnterpreteerd.
+            Opaque; mag niet worden geparst of geïnterpreteerd.
           schema:
             type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[A-Za-z0-9._~-]+$'
             example: afspr-2026-001-xyz
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AfspraakOpvraagverzoek"
+            example:
+              identificaties:
+                - type: email
+                  waarde: gebruiker@example.nl
       responses:
         "200":
           description: Details van de afspraak.
+          headers:
+            API-Version:
+              $ref: "#/components/headers/ApiVersion"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AfspraakDetails"
-              example:
-                afspraakIdentificatie: afspr-2026-001-xyz
-                onderwerp: Gesprek re-integratie
-                geplandAanvangsmoment: "2026-03-15T09:00:00+01:00"
-                geplandEindmoment: "2026-03-15T10:00:00+01:00"
-                aanmeldkenmerkAlfanumeriek: BALIE-204-A
-                aanmeldkenmerkQrCode: https://example.nl/qr/afspr-2026-001-xyz
-                aanmeldkenmerkMobiel: wallet://afspraken/afspr-2026-001-xyz
-                locatie:
-                  type: fysiek
-                  naam: Stadskantoor Rotterdam, ingang Coolsingel
-                  bezoekadres:
-                    adresregel1: Coolsingel 40
-                    adresregel2: 3011 AD Rotterdam
-                    land: Nederland
-                activiteiten:
-                  - naamActiviteitsoort: Paspoort verlengen
-                    aantal: 1
-                    aanduidingWatMeeTeNemen: Neem een geldig identiteitsbewijs en een recente pasfoto mee.
-                  - naamActiviteitsoort: Rijbewijs aanvragen
-                    aantal: 1
-                    aanduidingWatMeeTeNemen: Neem je huidige rijbewijs mee.
+              examples:
+                fysiek:
+                  summary: Fysieke afspraak met deeplinks
+                  value:
+                    afspraakIdentificatie: afspr-2026-001-xyz
+                    onderwerp: Paspoort en rijbewijs
+                    geplandAanvangsmoment: "2026-03-15T09:00:00+01:00"
+                    geplandEindmoment: "2026-03-15T09:30:00+01:00"
+                    status: gepland
+                    vorm: fysiek
+                    aanmeldkenmerkAlfanumeriek: BALIE-204-A
+                    aanmeldkenmerkQrCode: https://example.nl/qr/afspr-2026-001-xyz
+                    aanmeldkenmerkMobiel: wallet://afspraken/afspr-2026-001-xyz
+                    locatie:
+                      naam: Stadskantoor Rotterdam, ingang Coolsingel
+                      bezoekadres:
+                        adresregel1: Coolsingel 40
+                        adresregel2: 3011 AD Rotterdam
+                        land: Nederland
+                    activiteiten:
+                      - naamActiviteitsoort: Paspoort verlengen
+                        aantal: 1
+                        aanduidingWatMeeTeNemen: Neem een geldig identiteitsbewijs en een recente pasfoto mee.
+                      - naamActiviteitsoort: Rijbewijs aanvragen
+                        aantal: 1
+                        aanduidingWatMeeTeNemen: Neem je huidige rijbewijs mee.
+                    wijzigUrl: https://afspraken.example.nl/wijzigen?t=EXAMPLE-TOKEN
+                    annuleerUrl: https://afspraken.example.nl/annuleren?t=EXAMPLE-TOKEN
+                telefonisch:
+                  summary: Telefonische afspraak zonder deeplinks
+                  value:
+                    afspraakIdentificatie: afspr-2026-002-abc
+                    onderwerp: Gesprek schuldhulpverlening
+                    geplandAanvangsmoment: "2026-07-15T14:30:00+02:00"
+                    geplandEindmoment: "2026-07-15T15:00:00+02:00"
+                    status: gepland
+                    vorm: telefonisch
+                    locatie:
+                      telefoonnummer: "+31101234567"
+                    activiteiten:
+                      - naamActiviteitsoort: Schuldhulpverlening intake
+                        aantal: 1
+                online:
+                  summary: Online afspraak
+                  value:
+                    afspraakIdentificatie: afspr-2026-003-def
+                    onderwerp: Videogesprek omgevingsvergunning
+                    geplandAanvangsmoment: "2026-09-02T10:00:00+02:00"
+                    geplandEindmoment: "2026-09-02T10:30:00+02:00"
+                    status: gepland
+                    vorm: online
+                    locatie:
+                      onlineAdres: https://teams.example.nl/meet/afspr-2026-003-def
+                    activiteiten:
+                      - naamActiviteitsoort: Omgevingsvergunning toelichting
+                        aantal: 1
+                    wijzigUrl: https://afspraken.example.nl/wijzigen?t=EXAMPLE-TOKEN
         "400":
-          description: Ongeldige afspraakidentificatie (bijv. illegale tekens of te lange waarde).
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
-              example:
-                status: 400
-                code: ONGELDIGE_REFERENTIE
-                title: Ongeldige referentie
-                detail: De opgegeven afspraakidentificatie bevat ongeldige tekens.
-                instance: /afspraken/afspr-2026-001-xyz
+          $ref: "#/components/responses/OngeldigeAanvraag"
         "401":
-          description: Geen of ongeldig authenticatietoken.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
+          $ref: "#/components/responses/NietGeauthenticeerd"
         "403":
-          description: Onvoldoende autorisatie voor het opvragen van deze specifieke afspraak.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
+          $ref: "#/components/responses/NietGeautoriseerd"
         "404":
-          description: Agenda-afspraak niet gevonden voor de opgegeven identificatie.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
-              example:
-                status: 404
-                code: AFSPRAAK_NIET_GEVONDEN
-                title: Afspraak niet gevonden
-                detail: Er is geen agenda-afspraak gevonden met identificatie 'afspr-2026-001-xyz'.
-                instance: /afspraken/afspr-2026-001-xyz
+          $ref: "#/components/responses/AfspraakNietGevonden"
+        "429":
+          $ref: "#/components/responses/TeVeelVerzoeken"
         "500":
-          description: Interne serverfout.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
+          $ref: "#/components/responses/InterneFout"
+        "502":
+          $ref: "#/components/responses/SlechteGateway"
         "503":
-          description: Service tijdelijk niet beschikbaar.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetails"
+          $ref: "#/components/responses/ServiceNietBeschikbaar"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
 components:
+  headers:
+    ApiVersion:
+      description: Volledig versienummer van de API-implementatie.
+      schema:
+        type: string
+        example: 0.2.0-concept
   schemas:
+    Identificatie:
+      description: |
+        Een identificatie van een partij waarmee agenda-afspraken worden opgezocht. Het veld
+        `type` bepaalt het formaat van `waarde`. De API controleert formaat en ondersteund type,
+        niet of de waarde van de eindgebruiker is.
+      oneOf:
+        - $ref: "#/components/schemas/IdentificatieEmail"
+        - $ref: "#/components/schemas/IdentificatieTelefoonnummer"
+      discriminator:
+        propertyName: type
+        mapping:
+          email: "#/components/schemas/IdentificatieEmail"
+          telefoonnummer: "#/components/schemas/IdentificatieTelefoonnummer"
+    IdentificatieEmail:
+      type: object
+      required:
+        - type
+        - waarde
+      properties:
+        type:
+          type: string
+          enum:
+            - email
+        waarde:
+          type: string
+          format: email
+          maxLength: 254
+          description: Geldig e-mailadres conform RFC 5321. De vergelijking is niet hoofdlettergevoelig.
+          example: gebruiker@example.nl
+    IdentificatieTelefoonnummer:
+      type: object
+      required:
+        - type
+        - waarde
+      properties:
+        type:
+          type: string
+          enum:
+            - telefoonnummer
+        waarde:
+          type: string
+          pattern: '^\+[1-9][0-9]{6,14}$'
+          description: |
+            Telefoonnummer in E.164-notatie: `+`, landcode en abonneenummer, alleen cijfers, zonder
+            spaties of koppeltekens. Andere notaties geven `400`.
+          example: "+31612345678"
     AfsprakenZoekverzoek:
       type: object
       required:
         - identificaties
       description: |
-        Verzoek om agenda-afspraken op te zoeken op basis van één of meer identificaties
-        van een partij, optioneel gefilterd op een tijdsperiode.
-        Alleen agenda-afspraken waarvan het geplande aanvangsmoment binnen de opgegeven
-        periode valt, worden geretourneerd.
+        Verzoek om agenda-afspraken op te zoeken op identificaties van een partij, optioneel
+        gefilterd op periode en status, met cursor-paginering.
       properties:
         identificaties:
           type: array
           minItems: 1
+          maxItems: 10
           description: |
-            Lijst van partij-identificaties waarop gezocht wordt. Minimaal één identificatie
-            is verplicht. Elke identificatie bevat zowel een `type` als een `waarde`.
-            De API verifieert niet of een meegestuurde identificatie ook daadwerkelijk
-            geverifieerd is. Voor de pilot is `email` het enige vastgestelde
-            identificatietype; het model is uitbreidbaar zonder breaking changes.
-            Onbekende typen worden afgewezen met een `400`-response.
+            Identificaties waarop gezocht wordt. Een afspraak wordt teruggegeven als die bij minimaal
+            één identificatie hoort. Gelijke afspraken komen één keer voor.
           items:
             $ref: "#/components/schemas/Identificatie"
         van:
           type: string
           format: date-time
           description: |
-            Optionele begindatum/-tijd van de te zoeken periode.
-            ISO 8601 datetime inclusief timezone offset.
-            Voorbeelden: `2026-01-01T00:00:00+01:00`, `2026-01-01T00:00:00Z`.
-            Wanneer `van` en `tot` zijn opgegeven, moet gelden dat `van <= tot`.
-            De exacte semantiek (inclusief/exclusief grens) is nog niet definitief vastgesteld.
+            Optionele ondergrens (inclusief) voor `geplandAanvangsmoment`. ISO 8601 met offset.
+            Als `van` en `tot` beide zijn opgegeven, moet `van <= tot`.
           example: "2026-01-01T00:00:00+01:00"
         tot:
           type: string
           format: date-time
           description: |
-            Optionele einddatum/-tijd tot en met de te zoeken periode.
-            ISO 8601 datetime inclusief timezone offset.
-            Voorbeelden: `2026-12-31T23:59:59+01:00`, `2026-12-31T23:59:59Z`.
-            Deze bovengrens is inclusief: afspraken met een gepland aanvangsmoment gelijk
-            aan `tot` vallen binnen de filter. Wanneer `van` en `tot` zijn opgegeven,
-            moet gelden dat `van <= tot`.
+            Optionele bovengrens (inclusief) voor `geplandAanvangsmoment`. ISO 8601 met offset.
           example: "2026-12-31T23:59:59+01:00"
-    Identificatie:
+        statussen:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: |
+            Optioneel filter op status. Zonder dit veld worden geannuleerde afspraken niet
+            teruggegeven. Met dit veld worden precies de genoemde statussen teruggegeven.
+          items:
+            $ref: "#/components/schemas/AfspraakStatus"
+        limiet:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+          description: Maximum aantal afspraken in de respons.
+        cursor:
+          type: string
+          maxLength: 512
+          description: |
+            Opaque cursor uit `paginering.volgende` van de vorige respons. Hergebruik dezelfde
+            identificaties en filters; de server mag anders `400` geven.
+    AfspraakOpvraagverzoek:
       type: object
       required:
-        - type
-        - waarde
+        - identificaties
       description: |
-        Een identificatie van een partij waarmee agenda-afspraken worden opgezocht.
-        De API valideert alleen structuur en ondersteunde typen, maar verifieert niet
-        of de identificatiewaarde zelf geverifieerd is.
-
-        Het model is uitbreidbaar: nieuwe identificatietypen kunnen worden toegevoegd
-        zonder breaking changes in de API-structuur. Voor de pilot is `email` het enige
-        vastgestelde en ondersteunde type. Onbekende typen worden afgewezen met `400`.
+        Verzoek om één afspraak op te halen. De afspraak moet bij minimaal één van de
+        identificaties horen.
       properties:
-        type:
-          type: string
-          enum:
-            - email
-          description: |
-            Het type identificatie.
+        identificaties:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/Identificatie"
+    AfspraakStatus:
+      type: string
+      description: |
+        Status van de afspraak. Gesloten verzameling die alle ondersteunde afsprakensystemen
+        kunnen vullen. De adapter mapt leveranciersstatussen hierop; wat niet past wordt `onbekend`.
 
-            **Vastgesteld voor pilot**: `email`
+        - `gepland`: de afspraak staat in de toekomst of is nog niet afgesloten.
+        - `geannuleerd`: de afspraak is geannuleerd (door klant of gemeente).
+        - `afgerond`: de afspraak heeft plaatsgevonden (ook bij no-show kan de adapter dit kiezen; zie briefing).
+        - `onbekend`: de status past op geen van de andere waarden.
 
-            Het model is bewust uitbreidbaar ontworpen — toekomstige typen (bijv.
-            `telefoonnummer`) kunnen worden toegevoegd zonder breaking changes.
-            Onbekende typen dienen door de service te worden afgewezen met een `400`-response;
-            stilzwijgende acceptatie is niet toegestaan.
-          example: email
-        waarde:
+        **Best effort per afsprakensysteem.** Niet elk systeem kent een status of toont
+        geannuleerde afspraken. Dan leidt de adapter `gepland` of `afgerond` af uit de tijd en
+        komt `geannuleerd` niet voor. Wat een systeem kan, staat in de briefing.
+      enum:
+        - gepland
+        - geannuleerd
+        - afgerond
+        - onbekend
+      example: gepland
+      x-provisional: true
+    AfspraakVorm:
+      type: string
+      description: |
+        Vorm van de afspraak volgens het informatiemodel (subtypen FYSIEKE, TELEFONISCHE en
+        ONLINE AGENDA-AFSPRAAK). Weet het afsprakensysteem de vorm niet, dan geeft de adapter
+        `fysiek` en documenteert dat in de mapping.
+      enum:
+        - fysiek
+        - telefonisch
+        - online
+      example: fysiek
+      x-provisional: true
+    Paginering:
+      type: object
+      required:
+        - limiet
+      properties:
+        limiet:
+          type: integer
+          description: De toegepaste paginagrootte.
+          example: 25
+        volgende:
           type: string
+          nullable: true
           description: |
-            De identificatiewaarde, passend bij het opgegeven type.
-            Voor `email`: een geldig e-mailadres conform RFC 5321.
-            De API controleert niet of dit e-mailadres eerder is geverifieerd.
-          example: gebruiker@example.nl
+            Opaque cursor voor de volgende pagina. `null` als er geen volgende pagina is.
+          example: eyJvIjoyNX0
     AfsprakenZoekresultaatEnvelope:
       type: object
       required:
         - afspraken
+        - paginering
       description: Response-enveloppe voor het resultaat van een zoekopdracht.
       properties:
         afspraken:
           type: array
-          description: |
-            Lijst van gevonden afspraken. Leeg wanneer geen afspraken werden gevonden
-            die voldoen aan de opgegeven criteria.
+          description: Gevonden afspraken. Leeg als niets voldoet aan de criteria.
           items:
             $ref: "#/components/schemas/AfspraakZoekresultaat"
+        paginering:
+          $ref: "#/components/schemas/Paginering"
     AfspraakZoekresultaat:
       type: object
       required:
         - afspraakIdentificatie
+        - geplandAanvangsmoment
+        - geplandEindmoment
+        - status
+        - vorm
       description: |
-        Samenvatting van een afspraak zoals teruggegeven in een zoekresultaat.
-        Bevat de basisgegevens die nodig zijn om de afspraak te identificeren en aan
-        de gebruiker te tonen in een lijstweergave.
+        Lijstkaart van een afspraak: genoeg om een overzicht te tonen zonder detailaanroep.
+        Voor details en deeplinks: `POST /afspraken/{afspraak-identificatie}/opvragen`.
 
-        Voor volledige details: gebruik `GET /afspraken/{afspraak-identificatie}`.
-
-        **Conceptversie** — alleen `afspraakIdentificatie` is hard vastgesteld.
-        Overige velden zijn voorlopig en kunnen zonder voorafgaande kennisgeving
-        wijzigen tijdens de ontwikkeling van het datamodel.
+        **Conceptversie.** Alleen `afspraakIdentificatie` is definitief vastgesteld.
       x-source-note: |
-        Datamodel is nog in ontwikkeling per ontwerpdocumentatie werkgroep MijnAfspraken. Alleen afspraakIdentificatie is definitief vastgesteld.
+        Datamodel is nog in ontwikkeling per ontwerpdocumentatie werkgroep MijnAfspraken.
+        Alleen afspraakIdentificatie is definitief vastgesteld.
       properties:
         afspraakIdentificatie:
           type: string
           description: |
-            Unieke identificatie van de agenda-afspraak, toegekend door het afsprakensysteem.
-            De waarde is opaque — consumers mogen er geen structuur uit afleiden of
-            op parsen. Kan een UUID, interne ID of ander uniek kenmerk zijn.
+            Unieke identificatie van de afspraak, toegekend door het afsprakensysteem. Opaque.
           example: afspr-2026-001-xyz
+          x-leveranciersmapping:
+            jcc: "WARPAppointmentModel.id (GUID; niet het numerieke number)"
+            smartcjm: "appointment.uid"
+            timeblockr: "booking Guid (GET /v2/bookings/{Guid})"
         onderwerp:
           type: string
           x-provisional: true
-          description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld in het datamodel.
-            Het onderwerp van de afspraak, bedoeld voor weergave in een lijstoverzicht.
-          example: Gesprek re-integratie
+          description: Onderwerp van de afspraak, voor weergave in een lijst. Een adapter mag dit afleiden (bijvoorbeeld uit de namen van de activiteiten).
+          example: Paspoort en rijbewijs
+          x-leveranciersmapping:
+            jcc: "activityList[].activity.description (samengevoegd)"
+            smartcjm: "services_json.requested_services.*.service_name (samengevoegd)"
+            timeblockr: "Product-naam (te toetsen)"
         geplandAanvangsmoment:
           type: string
           format: date-time
           x-provisional: true
-          description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld in het datamodel.
-            Het geplande aanvangsmoment van de afspraak als ISO 8601 datetime met
-            timezone offset.
-            Voorbeelden: `2026-03-15T09:00:00+01:00`, `2026-07-15T14:30:00+02:00`.
+          description: Gepland aanvangsmoment, met offset.
           example: "2026-03-15T09:00:00+01:00"
+          x-leveranciersmapping:
+            jcc: "startDateTime"
+            smartcjm: "appointment_datetime"
+            timeblockr: "TimeStart"
         geplandEindmoment:
           type: string
           format: date-time
           x-provisional: true
           description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld in het datamodel.
-            Het geplande eindmoment van de afspraak als ISO 8601 datetime met timezone offset.
-          example: "2026-03-15T10:00:00+01:00"
+            Gepland eindmoment, met offset. Kent het afsprakensysteem alleen een duur, dan berekent
+            de adapter het eindmoment als aanvangsmoment plus duur.
+          example: "2026-03-15T09:30:00+01:00"
+          x-leveranciersmapping:
+            jcc: "endDateTime"
+            smartcjm: "appointment_end_datetime, anders appointment_datetime + appointment_duration (minuten)"
+            timeblockr: "TimeStart + som van product-duur (te toetsen)"
+        status:
+          $ref: "#/components/schemas/AfspraakStatus"
+        vorm:
+          $ref: "#/components/schemas/AfspraakVorm"
+        locatieNaam:
+          type: string
+          x-provisional: true
+          description: Naam van de locatie. Alleen bij vorm `fysiek`.
+          example: Stadskantoor Rotterdam, ingang Coolsingel
+          x-leveranciersmapping:
+            jcc: "location.description (location.id = GUID)"
+            smartcjm: "unit (unit_uid -> naam)"
+            timeblockr: "Location (LocationGuid -> naam)"
+        activiteitNamen:
+          type: array
+          x-provisional: true
+          description: Namen van de activiteitsoorten van de afspraak.
+          items:
+            type: string
+          example:
+            - Paspoort verlengen
     AfspraakDetails:
       type: object
       required:
         - afspraakIdentificatie
+        - geplandAanvangsmoment
+        - geplandEindmoment
+        - status
+        - vorm
       description: |
-        Volledige details van één afspraak.
+        Volledige details van één afspraak, inclusief deeplinks.
 
-        **Conceptversie** — het datamodel is nog in ontwikkeling. Alleen `afspraakIdentificatie`
-        is hard vastgesteld. Alle overige velden zijn voorlopig en kunnen wijzigen.
+        **Conceptversie.** Alleen `afspraakIdentificatie` is definitief vastgesteld.
       x-source-note: |
-        Het datamodel is nog in ontwikkeling. Alleen afspraakIdentificatie is definitief vastgesteld; overige velden blijven voorlopig.
+        Het datamodel is nog in ontwikkeling. Alleen afspraakIdentificatie is definitief vastgesteld.
       properties:
         afspraakIdentificatie:
           type: string
-          description: |
-            Unieke identificatie van de agenda-afspraak, toegekend door het afsprakensysteem.
-            De waarde is opaque.
+          description: Unieke identificatie van de afspraak. Opaque.
           example: afspr-2026-001-xyz
         onderwerp:
           type: string
           x-provisional: true
-          description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld.
-            Het onderwerp van de afspraak.
-          example: Gesprek re-integratie
+          description: Onderwerp van de afspraak.
+          example: Paspoort en rijbewijs
         geplandAanvangsmoment:
           type: string
           format: date-time
           x-provisional: true
-          description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld.
-            Het geplande aanvangsmoment van de afspraak als ISO 8601 datetime met timezone offset.
-            Voorbeeld: `2026-03-15T09:00:00+01:00`.
+          description: Gepland aanvangsmoment, met offset.
           example: "2026-03-15T09:00:00+01:00"
         geplandEindmoment:
           type: string
           format: date-time
           x-provisional: true
-          description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld.
-            Het geplande eindmoment van de afspraak als ISO 8601 datetime met timezone offset.
-          example: "2026-03-15T10:00:00+01:00"
+          description: Gepland eindmoment, met offset.
+          example: "2026-03-15T09:30:00+01:00"
+        status:
+          $ref: "#/components/schemas/AfspraakStatus"
+        vorm:
+          $ref: "#/components/schemas/AfspraakVorm"
         aanmeldkenmerkAlfanumeriek:
           type: string
           x-provisional: true
-          description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld.
-            Het alfanumerieke kenmerk waarmee een klant zich kan aanmelden voor een agenda-afspraak.
+          description: Alfanumeriek kenmerk waarmee de klant zich aanmeldt.
           example: BALIE-204-A
+          x-leveranciersmapping:
+            smartcjm: "checkin_code of appointment_number"
         aanmeldkenmerkMobiel:
           type: string
           format: uri
           x-provisional: true
-          description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld.
-            Het kenmerk op de mobiele telefoon waarmee een klant zich kan aanmelden voor een agenda-afspraak.
+          description: Kenmerk op de mobiele telefoon (wallet) waarmee de klant zich aanmeldt.
           example: wallet://afspraken/afspr-2026-001-xyz
         aanmeldkenmerkQrCode:
           type: string
           format: uri
           x-provisional: true
-          description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld.
-            De QR-code als kenmerk waarmee een klant zich kan aanmelden voor een agenda-afspraak.
+          description: QR-code als aanmeldkenmerk.
           example: https://example.nl/qr/afspr-2026-001-xyz
         locatie:
-          x-provisional: true
-          description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld.
-            Locatie van de afspraak. Kan fysiek, telefonisch of online zijn.
-          allOf:
-            - $ref: "#/components/schemas/AfspraakLocatie"
+          $ref: "#/components/schemas/AfspraakLocatie"
         activiteiten:
           type: array
           x-provisional: true
           description: |
-            **Voorlopig veld** — nog niet definitief vastgesteld.
-            De activiteitsoorten die op deze agenda-afspraak van toepassing zijn.
-            Per activiteit kan worden aangegeven wat de klant moet meenemen.
+            De activiteitsoorten van de afspraak. Mag leeg zijn als het afsprakensysteem ze niet
+            kent (het informatiemodel kent 0..*).
           items:
             $ref: "#/components/schemas/ActiviteitOpAfspraak"
-          minItems: 1
+        wijzigUrl:
+          type: string
+          format: uri
+          description: |
+            Deeplink naar het afsprakensysteem om de afspraak te wijzigen. Opaque, kan een geheim
+            bevatten. Optioneel: ontbreekt de link, dan kan de afspraak niet via de portal worden
+            gewijzigd en toont de MijnOmgeving geen knop. Gebruik alleen voor een directe redirect;
+            niet loggen, opslaan of cachen.
+          example: https://afspraken.example.nl/wijzigen?t=EXAMPLE-TOKEN
+          x-provisional: true
+          x-leveranciersmapping:
+            jcc: "Alleen als activityList[].activity.allowInternetAppointmentUpdates waar is; opbouw secure link nog te toetsen"
+            smartcjm: "Opbouwen met appointment.uid en secret_key volgens de SmartCJM-publieke pagina (te toetsen)"
+            timeblockr: "Te toetsen"
+        annuleerUrl:
+          type: string
+          format: uri
+          description: |
+            Deeplink naar het afsprakensysteem om de afspraak te annuleren. Zelfde regels als
+            `wijzigUrl`.
+          example: https://afspraken.example.nl/annuleren?t=EXAMPLE-TOKEN
+          x-provisional: true
+        contactInformatie:
+          $ref: "#/components/schemas/ContactInformatie"
+        extensies:
+          type: object
+          additionalProperties:
+            type: string
+          description: |
+            Leverancierspecifieke gegevens voor diagnose en support. De consumer MAG hier NIET
+            op leunen voor functionaliteit; de inhoud kan zonder aankondiging wijzigen. Bevat
+            geen persoonsgegevens en geen geheimen.
+          x-provisional: true
     AfspraakLocatie:
       type: object
       x-provisional: true
       description: |
-        **Voorlopig schema** — nog niet definitief vastgesteld.
-
-        Locatiegegevens van een afspraak. De bron beschrijft fysieke, telefonische en
-        online/video-afspraken; het model is hierop uitbreidbaar.
+        Locatiegegevens. Welke velden gevuld zijn hangt af van `vorm`: `fysiek` heeft `naam` en
+        `bezoekadres`, `telefonisch` heeft `telefoonnummer`, `online` heeft `onlineAdres`.
+        Het telefoonnummer van een telefonische afspraak hoeft niet altijd getoond te worden.
       properties:
-        type:
-          type: string
-          x-provisional: true
-          description: |
-            **Voorlopig** — type locatie of modaliteit van de afspraak.
-          enum:
-            - fysiek
-            - telefonisch
-            - video
-            - onbekend
-          example: fysiek
         naam:
           type: string
           description: Naam van de locatie.
           example: Stadskantoor Rotterdam, ingang Coolsingel
         bezoekadres:
-          x-provisional: true
-          description: |
-            **Voorlopig** — bezoekadres waar de fysieke afspraak plaatsvindt.
-          allOf:
-            - $ref: "#/components/schemas/Adres"
+          $ref: "#/components/schemas/Adres"
+        telefoonnummer:
+          type: string
+          pattern: '^\+[1-9][0-9]{6,14}$'
+          description: Telefoonnummer (E.164) waarop de gemeente belt of waarop de inwoner moet bellen. Alleen bij vorm `telefonisch`.
+          example: "+31101234567"
         onlineAdres:
           type: string
           format: uri
-          x-provisional: true
-          description: |
-            **Voorlopig** — het online adres waarop de agenda-afspraak plaatsvindt.
-          example: https://teams.example.nl/meet/afspr-2026-002-abc
+          description: Online adres waarop de afspraak plaatsvindt. Alleen bij vorm `online`.
+          example: https://teams.example.nl/meet/afspr-2026-003-def
+    ContactInformatie:
+      type: object
+      x-provisional: true
+      required:
+        - naam
+      description: |
+        Gegevens van de gemeente om de afspraak te managen (informatiemodel: CONTACTINFORMATIE),
+        vaak van het gemeentehuis of stadsdeelkantoor. Alleen aanwezig als het afsprakensysteem
+        ze levert.
+      properties:
+        naam:
+          type: string
+          description: Naam van de organisatie of afdeling.
+          example: Loketmedewerkers Paspoorten
+        emailadres:
+          type: string
+          format: email
+          example: paspoorten@gemeente.example.nl
+        telefoonnummer:
+          type: string
+          pattern: '^\+[1-9][0-9]{6,14}$'
+          description: Telefoonnummer in E.164.
+          example: "+31101234567"
+        adres:
+          $ref: "#/components/schemas/Adres"
     ActiviteitOpAfspraak:
       type: object
       required:
         - naamActiviteitsoort
         - aantal
       x-provisional: true
-      description: |
-        **Voorlopig schema** — activiteitsoort op een agenda-afspraak.
+      description: Activiteitsoort op een agenda-afspraak.
       properties:
         naamActiviteitsoort:
           type: string
-          description: Naam van de activiteitsoort waarop de agenda-afspraak betrekking heeft.
+          description: Naam van de activiteitsoort.
           example: Paspoort verlengen
         aantal:
           type: integer
           minimum: 1
-          description: Het aantal van deze activiteitsoort op de agenda-afspraak.
+          description: Aantal van deze activiteitsoort op de afspraak.
           example: 1
+          x-leveranciersmapping:
+            smartcjm: "services_json.requested_services.*.amount"
+            timeblockr: "ProductUnits[].Units"
         aanduidingWatMeeTeNemen:
           type: string
           description: |
-            Vrije tekst met wat de klant voor deze activiteit moet meenemen.
-            Markdown mag hierin worden gebruikt.
+            Vrije tekst met wat de klant moet meenemen. Markdown is toegestaan en moet veilig
+            worden gerenderd (geen ruwe HTML, geen scripts).
           example: Neem een geldig identiteitsbewijs en een recente pasfoto mee.
     Adres:
       type: object
       x-provisional: true
-      description: |
-        **Voorlopig schema** — adresmodel conform het informatiemodel, opgebouwd uit
-        één tot drie adresregels en optioneel een land.
+      description: "Adres volgens het informatiemodel: één tot drie adresregels en optioneel een land."
       properties:
         adresregel1:
           type: string
-          description: Eerste adresregel.
           example: Coolsingel 40
         adresregel2:
           type: string
-          description: Tweede adresregel.
           example: 3011 AD Rotterdam
         adresregel3:
           type: string
-          description: Derde adresregel, indien van toepassing.
           example: Gebouw C, kamer 204
         land:
           type: string
-          description: Land van het bezoekadres, indien relevant.
           example: Nederland
     ProblemDetails:
       type: object
@@ -664,61 +844,179 @@ components:
         - code
         - title
       description: |
-        Uniforme foutstructuur conform RFC 7807 (Problem Details for HTTP APIs),
-        aangevuld met een machineleesbaar `code`-veld in lijn met de NLGov API Design Rules.
-
-        Content-type voor foutresponses: `application/problem+json`.
+        Uniforme foutstructuur conform RFC 7807, aangevuld met een machineleesbaar `code`-veld.
+        Content-type: `application/problem+json`. `detail` bevat geen identificaties
+        (e-mailadres of telefoonnummer).
       properties:
         status:
           type: integer
-          description: HTTP-statuscode van de foutresponse.
           example: 400
         code:
           type: string
-          description: Machineleesbare, stabiele foutcode voor gebruik door consumers.
+          description: Stabiele foutcode voor consumers.
           example: ONGELDIGE_AANVRAAG
         title:
           type: string
-          description: Korte, voor mensen leesbare omschrijving van de fout. Stabiel per fouttype.
+          description: Korte omschrijving; stabiel per fouttype.
           example: Ongeldige aanvraag
         detail:
           type: string
-          description: |
-            Aanvullende, voor mensen leesbare uitleg van deze specifieke fout.
-            Kan per instantie variëren.
-          example: Het veld 'identificaties' is verplicht en moet minimaal één element bevatten.
+          description: Uitleg van deze specifieke fout. Kan per instantie variëren.
         instance:
           type: string
-          description: |
-            Relatieve URI die verwijst naar de resource of het pad waarop de fout is opgetreden.
+          description: Relatieve URI van de resource of het pad waarop de fout optrad.
           example: /afspraken/opvragen
+  responses:
+    OngeldigeAanvraag:
+      description: |
+        Ongeldige request body of parameter (ontbrekend of ongeldig veld, onbekend
+        identificatietype, telefoonnummer niet in E.164, `van` > `tot`, ongeldige `cursor`), of
+        geen enkel meegestuurd identificatietype wordt door het afsprakensysteem ondersteund
+        (`IDENTIFICATIETYPE_NIET_ONDERSTEUND`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          examples:
+            ongeldigeAanvraag:
+              summary: Telefoonnummer niet in E.164
+              value:
+                status: 400
+                code: ONGELDIGE_AANVRAAG
+                title: Ongeldige aanvraag
+                detail: Het veld 'waarde' van een identificatie van type 'telefoonnummer' moet E.164 zijn.
+                instance: /afspraken/opvragen
+            typeNietOndersteund:
+              summary: Geen enkel meegestuurd identificatietype wordt door het afsprakensysteem ondersteund
+              value:
+                status: 400
+                code: IDENTIFICATIETYPE_NIET_ONDERSTEUND
+                title: Identificatietype niet ondersteund
+                detail: Het afsprakensysteem ondersteunt geen van de meegestuurde identificatietypen.
+                instance: /afspraken/opvragen
+    NietGeauthenticeerd:
+      description: Geen of ongeldig authenticatietoken.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            status: 401
+            code: NIET_GEAUTHENTICEERD
+            title: Niet geauthenticeerd
+            detail: Er is geen geldig OAuth2-token aanwezig of het token is verlopen.
+            instance: /afspraken/opvragen
+    NietGeautoriseerd:
+      description: |
+        Geldige authenticatie, maar de client mist de scope of het recht. Wordt niet gebruikt
+        om aan te geven dat een afspraak niet bij de identificatie hoort (dat is `404`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            status: 403
+            code: NIET_GEAUTORISEERD
+            title: Niet geautoriseerd
+            detail: De client mist de vereiste scope.
+            instance: /afspraken/opvragen
+    AfspraakNietGevonden:
+      description: |
+        Geen afspraak met deze identificatie, of de afspraak hoort niet bij een van de
+        meegestuurde identificaties. Beide gevallen zijn niet te onderscheiden.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            status: 404
+            code: AFSPRAAK_NIET_GEVONDEN
+            title: Afspraak niet gevonden
+            detail: Er is geen afspraak gevonden voor deze combinatie van afspraak en identificaties.
+            instance: /afspraken/afspr-2026-001-xyz/opvragen
+    TeVeelVerzoeken:
+      description: Rate limit overschreden.
+      headers:
+        Retry-After:
+          description: Aantal seconden tot het volgende verzoek is toegestaan.
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            status: 429
+            code: TE_VEEL_VERZOEKEN
+            title: Te veel verzoeken
+            detail: Rate limit overschreden. Probeer het opnieuw na de aangegeven wachttijd.
+            instance: /afspraken/opvragen
+    InterneFout:
+      description: Interne fout in de adapter.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            status: 500
+            code: INTERNE_FOUT
+            title: Interne serverfout
+            detail: Er is een onverwachte fout opgetreden.
+            instance: /afspraken/opvragen
+    SlechteGateway:
+      description: Het afsprakensysteem gaf een ongeldig of onbegrijpelijk antwoord.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            status: 502
+            code: ONGELDIG_ANTWOORD_LEVERANCIER
+            title: Ongeldig antwoord van het afsprakensysteem
+            detail: Het afsprakensysteem gaf een antwoord dat niet kon worden verwerkt.
+            instance: /afspraken/opvragen
+    ServiceNietBeschikbaar:
+      description: Service of het afsprakensysteem tijdelijk niet beschikbaar (bijvoorbeeld storing of onderhoud).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            status: 503
+            code: SERVICE_NIET_BESCHIKBAAR
+            title: Service niet beschikbaar
+            detail: Het afsprakensysteem is momenteel niet bereikbaar. Probeer het later opnieuw.
+            instance: /afspraken/opvragen
+    GatewayTimeout:
+      description: Het afsprakensysteem antwoordde niet binnen de gestelde tijd.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            status: 504
+            code: TIMEOUT_LEVERANCIER
+            title: Time-out afsprakensysteem
+            detail: Het afsprakensysteem reageerde niet op tijd.
+            instance: /afspraken/opvragen
   securitySchemes:
     oauth2ClientCredentials:
       type: oauth2
       description: |
-        OAuth 2.0 Client Credentials flow voor system-to-system communicatie,
-        conform NL GOV Assurance profile for OAuth 2.0 v1.1.0.
+        OAuth 2.0 Client Credentials flow voor system-to-system communicatie, conform
+        NL GOV Assurance profile for OAuth 2.0 v1.1.0.
 
         De eindgebruiker-authenticatie vindt elders in de keten plaats (in de MijnOmgeving).
-        Deze API ontvangt een systeemtoken namens de consumerende applicatie, niet namens
-        een individuele eindgebruiker. Er is geen gebruikerscontext aanwezig in het token.
+        Het token bevat geen gebruikerscontext. De consumer is ervoor verantwoordelijk dat de
+        identiteit van de eindgebruiker en de identificaties zijn gevalideerd.
 
-        De consumerende partij is ervoor verantwoordelijk dat de identiteit van de eindgebruiker
-        is gevalideerd voordat een verzoek naar deze API wordt gestuurd.
-
-        Deze OpenAPI-specificatie legt het functionele securitymodel vast. De concrete
-        authorization server, het token endpoint, de clientregistratie en eventuele
-        aanvullende trustmaatregelen zijn deployment-specifiek en horen thuis in een
-        aansluit- of implementatieprofiel per omgeving.
-
-        De hieronder opgenomen `tokenUrl` is illustratief voor documentatiedoeleinden.
-        De daadwerkelijk te gebruiken authorization server en metadata zijn afhankelijk
-        van leverancier en doelomgeving.
+        De concrete authorization server, het token endpoint, de clientregistratie en aanvullende
+        trustmaatregelen zijn deployment-specifiek. De `tokenUrl` hieronder is illustratief.
 
         Aanbevelingen:
-        - mTLS wordt aanbevolen maar is niet verplicht gesteld vanuit de bronspecificatie.
+        - mTLS wordt aanbevolen maar is niet verplicht gesteld.
         - Strikte scopevalidatie aan serverzijde is vereist.
-        - Een expliciete vertrouwensrelatie tussen consumer en Afsprakenbeheercomponent is vereist.
+        - Een expliciete vertrouwensrelatie tussen consumer en afsprakensysteem is vereist.
       flows:
         clientCredentials:
           tokenUrl: https://auth.example.nl/oauth2/token
