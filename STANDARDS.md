@@ -14,14 +14,13 @@ De structuur is gebaseerd op de TOGAF Standards Information Base (SIB), aangevul
 | ITU-T E.164 (telefoonnummers) | E.164 (11/2010) | Verplicht voor `telefoonnummer` | Schema-`pattern` `^\+[1-9][0-9]{6,14}$` in de spec; CI: Redocly-lint op geldig schema. De mock en de adapter weigeren andere notaties met `400`. | 2026-12-09 | Eenduidige vergelijking tussen consumer en afsprakensysteem. De consumer normaliseert vóór de aanroep. |
 | Digikoppeling REST-API | 3.0.1 | Indien van toepassing | Niet getoetst | nog niet | De conceptspec noemt het als optioneel per inzet. |
 
-## Bekende afwijkingen (stand 2026-12-09)
+## Bekende afwijkingen (stand 2026-12-10)
 
-De DON Checker (`adr@2.2.0`) geeft één fout op `0.2.0-concept`, Redocly-lint één waarschuwing:
+Redocly-lint geeft één waarschuwing op `0.2.0-concept`:
 
-- `info.contact` mist het veld `email` (naam en url zijn aanwezig). Een echt contactadres is nodig; dat ligt bij de beheerder van de spec.
-- `info.license` mist een `url` (waarschuwing van Redocly).
+- `info.license` mist een `url`.
 
-De twee fouten over de versieheader (`API-Version`) zijn opgelost in `0.2.0-concept`. Tot de rest is opgelost is de design-rules-workflow niet blokkerend.
+De eerdere DON Checker-fouten (`info.contact.email` en de versieheader `API-Version`) zijn opgelost. De design-rules-workflow blijft voorlopig niet blokkerend.
 
 ## Workflows
 

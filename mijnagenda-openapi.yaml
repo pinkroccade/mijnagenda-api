@@ -76,6 +76,7 @@ info:
   contact:
     name: VNG Realisatie
     url: https://github.com/camieleggermont/vng-mijnafspraken
+    email: rombout.westland@pinkroccade.nl
   license:
     name: EUPL-1.2
     x-identifier: EUPL-1.2
