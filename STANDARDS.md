@@ -11,17 +11,16 @@ De structuur is gebaseerd op de TOGAF Standards Information Base (SIB), aangevul
 | NL API Design Rules (Logius) | `ADR_VERSION` in [`mise.toml`](mise.toml) | Verplicht voor overheids-API's | Automatisch, CI: `.github/workflows/api-design-rules.yml` (`mise run validate-nl-api-design-rules`, DON Checker). **Voldoet nu niet**, zie hieronder. | 2026-11-23 | Aansluiting bij de Nederlandse API-strategie. De conceptspec noemt versie 2.1.0. |
 | NL GOV Assurance profile for OAuth 2.0 | v1.1.0 | Verplicht | Handmatige review, zie [ADR 0001](docs/adr/0001-client-credentials-security.md) | 2026-11-23 | Client credentials (system-to-system), zonder gebruikerscontext. |
 | RFC 7807 Problem Details | n.v.t. | Verplicht (via NL API Design Rules) | Handmatige review en ruleset-toets | 2026-11-23 | Uniforme foutafhandeling met `application/problem+json`. |
+| ITU-T E.164 (telefoonnummers) | E.164 (11/2010) | Verplicht voor `telefoonnummer` | Schema-`pattern` `^\+[1-9][0-9]{6,14}$` in de spec; CI: Redocly-lint op geldig schema. De mock en de adapter weigeren andere notaties met `400`. | 2026-12-09 | Eenduidige vergelijking tussen consumer en afsprakensysteem. De consumer normaliseert vóór de aanroep. |
 | Digikoppeling REST-API | 3.0.1 | Indien van toepassing | Niet getoetst | nog niet | De conceptspec noemt het als optioneel per inzet. |
 
-## Bekende afwijkingen (stand 2026-11-23)
+## Bekende afwijkingen (stand 2026-12-10)
 
-De DON Checker (`adr@2.2.0`) geeft drie fouten op de conceptspec (`info.contact` en twee keer de versieheader), Redocly-lint geeft één waarschuwing (`info.license`):
+Redocly-lint geeft één waarschuwing op `0.2.0-concept`:
 
-- `info.contact` mist het veld `email` (naam en url zijn aanwezig).
-- Beide `200`-responses missen de response-header met het volledige versienummer (`API-Version`) (twee fouten).
-- `info.license` mist een `url` (waarschuwing van Redocly).
+- `info.license` mist een `url`.
 
-Deze zijn als issue vastgelegd. Tot ze zijn opgelost is de design-rules-workflow niet blokkerend.
+De eerdere DON Checker-fouten (`info.contact.email` en de versieheader `API-Version`) zijn opgelost. De design-rules-workflow blijft voorlopig niet blokkerend.
 
 ## Workflows
 
